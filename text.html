@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="UTF-8">
+<title>مترجم هوشمند عبری ↔ لاتین (آفلاین)</title>
+<style>
+body{
+  font-family:sans-serif;
+  background:#f4f4f4;
+  padding:20px;
+}
+textarea{
+  width:100%;
+  height:120px;
+  padding:10px;
+  font-size:16px;
+}
+select,button{
+  margin-top:10px;
+  padding:8px 14px;
+  font-size:16px;
+}
+#output{
+  margin-top:15px;
+  padding:12px;
+  background:#fff;
+  border:1px solid #ccc;
+  min-height:60px;
+  white-space:pre-wrap;
+}
+</style>
+</head>
+<body>
+
+<h2>مترجم هوشمند عبری ⇄ لاتین (آفلاین)</h2>
+
+<textarea id="input" placeholder="متن را وارد کنید…"></textarea><br>
+
+<select id="direction">
+  <option value="lat2he">Latin → Hebrew</option>
+  <option value="he2lat">Hebrew → Latin</option>
+</select>
+
+<button id="translateBtn">ترجمه</button>
+
+<script>
+document.getElementById("translateBtn")
+  .addEventListener("click", function () {
+    translateText();
+});
+</script>
+
+
+<div id="output">نتیجه اینجا نمایش داده می‌شود…</div>
+
+<script>
+/* ===============================
+   1) CLEAN INPUT
+================================ */
+function cleanInput(text){
+  return text
+    .normalize("NFKD")
+    .replace(/[’‘´`]/g,"'")
+    .replace(/[‐‑–—]/g,"-")
+    .replace(/[^\p{L}\p{N}\s\-']/gu,"")
+    .replace(/\s+/g," ")
+    .trim();
+}
+
+/* ===============================
+   2) DICTIONARY
+================================ */
+const DICTIONARY = [
+  { lat:"Tel Aviv", he:["תל אביב"] },
+  { lat:"Te",       he:["תל אביב"] },
+  { lat:"David",    he:["דו"] },
+  { lat:"David",    he:["דוד"] }
+];
+
+const LAT_MAP = new Map();
+const HE_MAP  = new Map();
+
+DICTIONARY.forEach(e=>{
+  const k=e.lat.toLowerCase();
+  if(!LAT_MAP.has(k)) LAT_MAP.set(k,[]);
+  LAT_MAP.get(k).push(...e.he);
+});
+
+DICTIONARY.forEach(e=>{
+  e.he.forEach(h=>{
+    if(!HE_MAP.has(h)) HE_MAP.set(h,[]);
+    HE_MAP.get(h).push(e.lat);
+  });
+});
+
+/* ===============================
+   3) HELPERS
+================================ */
+function applyVariants(base,vars){
+  const o=[];
+  for(const b of base)
+    for(const v of vars)
+      o.push(b+v);
+  return o;
+}
+
+function dedupLimit(arr,limit=30){
+  return [...new Set(arr)].slice(0,limit);
+}
+
+/* ===============================
+   4) RULES
+================================ */
+/* ---- HE → LAT ---- */
+const HE_RULES=[
+  ["שלום",["shalom","sholom"]],
+  ["ש",["sh","s"]],
+  ["צ",["ts","tz"]],
+  ["ק",["k","q"]],
+  ["ח",["kh","h"]],
+  ["ו",["o","u","v"]],
+  ["י",["i","y"]]
+].sort((a,b)=>b[0].length-a[0].length);
+
+const HE_SINGLE={
+  "א":[""],"ב":["b","v"],"ג":["g"],"ד":["d"],"ה":["h"],
+  "ו":["o","u","v"],"ז":["z"],"ח":["kh","h"],"ט":["t"],
+  "י":["i","y"],"כ":["k","kh"],"ך":["k","kh"],"ל":["l"],
+  "מ":["m"],"ם":["m"],"נ":["n"],"ן":["n"],"ס":["s"],
+  "ע":[""],"פ":["p","f"],"ף":["p","f"],"צ":["ts","tz"],
+  "ץ":["ts","tz"],"ק":["k","q"],"ר":["r"],"ש":["sh","s"],
+  "ת":["t"]
+};
+
+/* ---- LAT → HE ---- */
+const LAT_RULES=[
+  {lat:"sh",he:["ש"]},
+  {lat:"ch",he:["ח","כ"]},
+  {lat:"kh",he:["ח","כ"]},
+  {lat:"ts",he:["צ"]},
+  {lat:"tz",he:["צ"]},
+  {lat:"ph",he:["פ"]},
+  {lat:"th",he:["ת"]},
+
+  {lat:"ha",he:["ה"],type:"prefix"},
+  {lat:"el",he:["אל"],type:"prefix"},
+  {lat:"al",he:["אל"],type:"prefix"},
+
+  {lat:"im",he:["ים"],type:"suffix"},
+  {lat:"ot",he:["ות"],type:"suffix"},
+  {lat:"on",he:["ון"],type:"suffix"},
+  {lat:"ia",he:["יה"],type:"suffix"}
+].sort((a,b)=>b.lat.length-a.lat.length);
+
+/* ✅ a / e deliberately excluded */
+const LAT_SINGLE={
+  "b":["ב"],"c":["ק"],"d":["ד"],
+  "f":["פ"],"g":["ג"],"h":["ה"],
+  "i":["י"],"k":["ק"],"l":["ל"],
+  "m":["מ"],"n":["נ"],"o":["ו"],
+  "p":["פ"],"r":["ר"],"s":["ס"],
+  "t":["ט"],"u":["ו"],"v":["ו"],
+  "y":["י"]
+};
+
+/* ===============================
+   5) FALLBACKS
+================================ */
+function mapLatCharToHe(ch){
+  return LAT_SINGLE[ch] || [""];
+}
+
+/* ✅ FIXED: full cartesian expansion */
+function fallbackLatToHeWord(word){
+  let outputs = [""];
+
+  for(let i=0;i<word.length;i++){
+    const lower = word[i].toLowerCase();
+    const isFirst = i===0;
+    const isLast  = i===word.length-1;
+
+    let options;
+
+    if((lower==="a" || lower==="e") && !isFirst && !isLast){
+      const mapped = mapLatCharToHe(lower);
+      options = ["", ...mapped];
+    }else{
+      options = mapLatCharToHe(lower);
+    }
+
+    const next=[];
+    for(const partial of outputs)
+      for(const op of options)
+        next.push(partial+op);
+
+    outputs = next;
+  }
+
+  return [...new Set(outputs)].filter(r=>r.length>0);
+}
+
+function smartFallbackLatToHe(text){
+  return dedupLimit(
+    text.split(" ")
+      .reduce((acc,w)=>{
+        const out=fallbackLatToHeWord(w);
+        return acc.length
+          ? acc.flatMap(a=>out.map(b=>a+" "+b))
+          : out;
+      },[""])
+  ).join("\n");
+}
+
+function smartFallbackHeToLat(text){
+  let s=text,res=[""];
+  while(s){
+    let next=[],used=0;
+    for(const [h,l] of HE_RULES){
+      if(s.startsWith(h)){
+        next.push(...applyVariants(res,l));
+        used=Math.max(used,h.length);
+      }
+    }
+    if(next.length){
+      res=dedupLimit(next);
+      s=s.slice(used);
+      continue;
+    }
+    const ch=s[0];
+    res=dedupLimit(applyVariants(res,HE_SINGLE[ch]||[""]));
+    s=s.slice(1);
+  }
+  return res.join("\n");
+}
+
+/* ===============================
+   6) ENGINE
+================================ */
+function translate(text,dir){
+  text=cleanInput(text);
+  if(!text)return"";
+
+  if(dir==="lat2he"){
+    const d=LAT_MAP.get(text.toLowerCase());
+    return d?d.join("\n"):smartFallbackLatToHe(text);
+  }
+  if(dir==="he2lat"){
+    const d=HE_MAP.get(text);
+    return d?d.join("\n"):smartFallbackHeToLat(text);
+  }
+}
+
+/* ===============================
+   7) UI
+================================ */
+function runTranslate(){
+  const i=document.getElementById("input").value;
+  const d=document.getElementById("direction").value;
+  document.getElementById("output").textContent=translate(i,d);
+}
+</script>
+
+</body>
+</html>
